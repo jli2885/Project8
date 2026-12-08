@@ -95,8 +95,7 @@ module cache (
     reg [1:0] valid [DEPTH - 1:0];
     reg       lru   [DEPTH - 1:0];
 
-    // Three-state blocking cache controller.
-    // WRITE_MEM retains the original pending-store completion policy.
+    // Three-state FSM for the cache controller.
     localparam IDLE      = 2'd0,
                FETCH     = 2'd1,
                WRITE_MEM = 2'd2;
