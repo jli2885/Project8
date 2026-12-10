@@ -95,12 +95,15 @@ module cache (
     reg [1:0] valid [DEPTH - 1:0];
     reg       lru   [DEPTH - 1:0];
 
-    // Three-state FSM for the cache controller.
-    localparam IDLE      = 2'd0,
-               FETCH     = 2'd1,
-               WRITE_MEM = 2'd2;
-
-    reg [1:0] state, next_state;
+    // enum states
+    localparam  IDLE = 3'd0, 
+                LOOKUP = 3'd1, 
+                FETCH = 3'd2,
+                UPDATE_CACHE = 3'd3, 
+                WRITE_MEM = 3'd4;
+    
+    // Info and data of cache
+    reg [2:0] state, next_state;
     reg [31:0] saved_addr, saved_wdata;
     reg [3:0] saved_mask;
     reg saved_write, saved_way;
@@ -129,6 +132,7 @@ module cache (
     wire request;
     wire capture;
     wire miss;
+    wire lookup_miss;
     wire start_refill;
     wire word_received;
     wire fetch_done;
@@ -163,7 +167,8 @@ module cache (
     assign request = i_req_ren || i_req_wen;
     assign capture = miss || (write_hit && !write_hit_done);
     assign miss = (state == IDLE) && request && !hit;
-    assign start_refill = miss;
+    assign lookup_miss = state == LOOKUP && !hit;
+    assign start_refill = miss || lookup_miss;
     assign word_received = (state == FETCH) && i_mem_valid &&
                            (fetch_count > {1'b0, fill_word});
     assign fetch_done = word_received && fill_word == 2'd3;
@@ -176,7 +181,7 @@ module cache (
     assign direct_write = write_hit && !wb_valid && i_mem_ready;
     assign wb_push =write_hit_done && !direct_write;
     assign commit_line = fetch_done;
-    assign used = read_hit || write_hit_done || commit_line || mem_write_done;
+    assign used = read_hit || write_hit_done || ((state == LOOKUP) && hit && !saved_write) || commit_line || mem_write_done;
     assign used_way = (commit_line || mem_write_done) ? saved_way : hit1;
     assign old_data = (state == IDLE) ? hit_data : saved_data;
     assign new_data = (state == IDLE) ? i_req_wdata : saved_wdata;
@@ -199,13 +204,17 @@ module cache (
     // FSM
     always @(*) begin
         case (state)
-            IDLE:
-                next_state = miss ? FETCH : (capture ? WRITE_MEM : IDLE);
-            FETCH:
+            IDLE: 
+                next_state = miss ? FETCH : (capture ? LOOKUP : IDLE);
+            LOOKUP: 
+                next_state = hit ? (saved_write ? WRITE_MEM : IDLE) : FETCH;
+            FETCH: 
                 next_state = fetch_done ? (saved_write ? WRITE_MEM : IDLE) : FETCH;
-            WRITE_MEM:
+            UPDATE_CACHE: 
+                next_state = saved_write ? WRITE_MEM : IDLE;
+            WRITE_MEM: 
                 next_state = mem_write_done ? IDLE : WRITE_MEM;
-            default:
+            default: 
                 next_state = IDLE;
         endcase
     end
@@ -246,7 +255,7 @@ module cache (
             saved_wdata <= capture ? i_req_wdata : saved_wdata;
             saved_mask <= capture ? i_req_mask : saved_mask;
             saved_write <= capture ? i_req_wen : saved_write;
-            saved_way <= miss ? victim : capture ? hit1 : saved_way;
+            saved_way <= miss ? victim : (state == LOOKUP) ? (hit ? hit1 : victim) : saved_way;
             fill_word <= start_refill ? 2'd0 : (word_received && !fetch_done) ? fill_word + 2'd1 : fill_word;
             wb_head <= wb_pop ? ~wb_head : wb_head;
             wb_tail <= wb_push ? ~wb_tail : wb_tail;
