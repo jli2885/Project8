@@ -96,14 +96,13 @@ module cache (
     reg       lru   [DEPTH - 1:0];
 
     // enum states
-    localparam  IDLE = 3'd0, 
-                LOOKUP = 3'd1, 
-                FETCH = 3'd2,
-                UPDATE_CACHE = 3'd3, 
-                WRITE_MEM = 3'd4;
+    localparam  IDLE = 2'd0, 
+                LOOKUP = 2'd1, 
+                FETCH = 2'd2,
+                WRITE_MEM = 2'd3;
     
     // Info and data of cache
-    reg [2:0] state, next_state;
+    reg [1:0] state, next_state;
     reg [31:0] saved_addr, saved_wdata;
     reg [3:0] saved_mask;
     reg saved_write, saved_way;
@@ -210,8 +209,6 @@ module cache (
                 next_state = hit ? (saved_write ? WRITE_MEM : IDLE) : FETCH;
             FETCH: 
                 next_state = fetch_done ? (saved_write ? WRITE_MEM : IDLE) : FETCH;
-            UPDATE_CACHE: 
-                next_state = saved_write ? WRITE_MEM : IDLE;
             WRITE_MEM: 
                 next_state = mem_write_done ? IDLE : WRITE_MEM;
             default: 
