@@ -159,153 +159,112 @@ module hart #(
     // target for *taken* branches and jumps.
     output wire [31:0] o_retire_next_pc
 );
-    // flush/stall signals
+    // ------------------------------------------------------------------
+    // Hazard / stall signals
+    // ------------------------------------------------------------------
     wire stall_IF;
     wire stall_IFID;
     wire stall_IDEX;
     wire stall_EXMEM;
     wire flush_IFID;
     wire flush_IDEX;
+    wire mem_stall;
 
-    // Wires of IF Stage
+    // IF stage
     wire [31:0] if_pc;
     wire [31:0] if_pc4;
     wire [31:0] if_inst;
-    wire if_inst_valid;
+    wire        if_inst_valid;
 
-    //I-cache
-    wire [31:0] icache_req_adder;
-    wire icache_req_ren;
-    wire icache_busy;
+    // I-cache
+    wire [31:0] icache_req_addr;
+    wire        icache_req_ren;
+    wire        icache_busy;
     wire [31:0] icache_rdata;
 
-    //D-cache
-    wire [31:0] dcache_req_adder;
-    wire dcache_req_ren;
-    wire dcache_req_wen;
-    wire [31:0] dcache_wdata;
-    wire [3:0] dcache_mask;
-    wire dcache_busy;
-    wire [31:0] dcache_rdata;
-
-    // Wires of IF/ID Register and ID Stage
+    // IF/ID register and ID stage
+    wire        ifid_valid;
     wire [31:0] id_pc;
-    wire [31:0] id_pc4;
     wire [31:0] id_inst;
-    wire ifid_valid;
-    wire [6:0] id_funct7;
-    wire [2:0] id_funct3;
-    wire [4:0] id_rs1_raddr;
-    wire [4:0] id_rs2_raddr;
-    wire [4:0] id_rd_waddr;
     wire [31:0] id_rs1_rdata;
     wire [31:0] id_rs2_rdata;
     wire [31:0] id_imm;
-    wire id_regwrite;
-    wire id_memtoreg;
-    wire id_memread;
-    wire id_memwrite;
-    wire id_branch;
-    wire id_ALUsrc;
-    wire id_AUIPC;
-    wire [1:0] id_ALUop;
-    wire [1:0] id_jump;
+    wire        id_regwrite, id_memread, id_memwrite, id_branch, id_jal, id_jalr;
+    wire        id_ALUsrc, id_AUIPC, id_alu_sub, id_res_sum, id_res_slt, id_res_sltu;
+    wire        id_res_and, id_res_or, id_res_xor, id_res_sll, id_res_sr, id_res_lui;
+    wire        id_res_link, id_sh_arith;
+    wire        id_fwd_a_mem, id_fwd_a_wb, id_fwd_b_mem, id_fwd_b_wb;
 
-    // Wires of ID/EX Register and EX Stage
-    wire idex_valid;
+    // ID/EX register and EX stage
+    wire        idex_valid;
     wire [31:0] ex_pc;
-    wire [31:0] ex_pc4;
     wire [31:0] ex_inst;
     wire [31:0] ex_rs1_rdata;
     wire [31:0] ex_rs2_rdata;
     wire [31:0] ex_imm;
-    wire [4:0] ex_rd_waddr;
-    wire [4:0] ex_rs1_raddr;
-    wire [4:0] ex_rs2_raddr;
-    wire [6:0] ex_funct7;
-    wire [2:0] ex_funct3;
-    wire [1:0] ex_ALUop;
-    wire [1:0] ex_jump;
-    wire ex_ALUsrc;
-    wire ex_AUIPC;
-    wire ex_regwrite;
-    wire ex_memtoreg;
-    wire ex_memread;
-    wire ex_memwrite;
-    wire ex_branch;
-    wire [31:0] ex_ALU_result;
-    wire [31:0] ex_branch_target;
-    wire [31:0] ex_jump_target;
-    wire ex_zero;
-    wire branch_redirect;
-    wire [31:0] target_pc;
-    
-    wire [1:0] ForwardA;
-    wire [1:0] ForwardB;
+    wire        ex_regwrite, ex_memread, ex_memwrite, ex_branch, ex_jal, ex_jalr;
+    wire        ex_ALUsrc, ex_AUIPC, ex_alu_sub, ex_res_sum, ex_res_slt, ex_res_sltu;
+    wire        ex_res_and, ex_res_or, ex_res_xor, ex_res_sll, ex_res_sr, ex_res_lui;
+    wire        ex_res_link, ex_sh_arith;
+    wire        ex_fwd_a_mem, ex_fwd_a_wb, ex_fwd_b_mem, ex_fwd_b_wb;
     wire [31:0] forward_rs1;
     wire [31:0] forward_rs2;
-    wire redirect_fire;
-    wire [31:0] saved_rs1_data;
-    wire [31:0] saved_rs2_data;
+    wire [31:0] ex_ALU_result;
+    wire [31:0] ex_next_pc;
+    wire [31:0] ex_addr;
+    wire [31:0] target_pc;
+    wire        branch_redirect;
+    wire        redirect_fire;
 
-    // Wires of EX/MEM Register and MEM Stage
-    wire exmem_valid;
+    // EX/MEM register and MEM stage
+    wire        exmem_valid;
     wire [31:0] mem_pc;
-    wire [31:0] mem_pc4;
     wire [31:0] mem_inst;
     wire [31:0] mem_next_pc;
     wire [31:0] mem_ALU_result;
-    wire [31:0] mem_rs2_rdata;
     wire [31:0] mem_rs1_rdata;
-    wire [4:0] mem_rd_waddr;
-    wire [4:0] mem_rs1_raddr;
-    wire [4:0] mem_rs2_raddr;
-    wire [2:0] mem_funct3;
-    wire mem_regwrite;
-    wire mem_memtoreg;
-    wire mem_memread;
-    wire mem_memwrite;
-    wire [31:0] mem_ReadData;
-    wire mem_misaligned;
-    wire mem_trap;
+    wire [31:0] mem_rs2_rdata;
+    wire        mem_regwrite, mem_memread, mem_memwrite;
+    wire [31:0] mem_wb_data;
+    wire        ex_acc_ok, ex_load_ok, ex_acc_trap;
+    wire        mem_acc_ok, mem_load_ok;
+    wire        mem_trap;
 
-    // Wires of MEM/WB Register and WB Stage
-    wire memwb_valid;
+    // D-cache
+    wire [31:0] dcache_req_addr;
+    wire        dcache_req_ren;
+    wire        dcache_req_wen;
+    wire [31:0] dcache_req_wdata;
+    wire [ 3:0] dcache_req_mask;
+    wire        dcache_busy;
+    wire [31:0] dcache_rdata;
+
+    // MEM/WB register
+    wire        memwb_valid;
     wire [31:0] wb_pc;
     wire [31:0] wb_next_pc;
     wire [31:0] wb_inst;
-    wire [31:0] wb_ALU_result;
-    wire [31:0] wb_ReadData;
+    wire [31:0] wb_data;
     wire [31:0] wb_rs1_rdata;
     wire [31:0] wb_rs2_rdata;
     wire [31:0] wb_dmem_addr;
     wire [31:0] wb_dmem_rdata;
     wire [31:0] wb_dmem_wdata;
-    wire [4:0] wb_rd_waddr;
-    wire [4:0] wb_rs1_raddr;
-    wire [4:0] wb_rs2_raddr;
-    wire [3:0] wb_dmem_mask;
-    wire wb_dmem_ren;
-    wire wb_dmem_wen;
-    wire wb_regwrite;
-    wire wb_memtoreg;
-    wire wb_trap;
-    wire [31:0] wb_data;
-    wire mem_stall;
+    wire [ 3:0] wb_dmem_mask;
+    wire        wb_dmem_ren;
+    wire        wb_dmem_wen;
+    wire        wb_regwrite;
+    wire        wb_trap;
 
-    wire [31:0] icache_req_addr;
-    wire [31:0] dcache_req_addr;
-    wire [31:0] dcache_req_wdata;
-    wire [3:0] dcache_req_mask;
-
+    // ------------------------------------------------------------------
     // Hazard Detection Unit
-    
+    // ------------------------------------------------------------------
     HDU u_hdu(
         .IF_ID_inst(id_inst),
         .IF_ID_valid(ifid_valid),
         .ID_EX_valid(idex_valid),
         .ID_EX_MemRead(ex_memread),
-        .ID_EX_rd(ex_rd_waddr),
+        .ID_EX_rd(ex_inst[11:7]),
         .redirect_ex(branch_redirect),
         .dmem_wait(mem_stall),
         .stall_IF(stall_IF),
@@ -316,61 +275,26 @@ module hart #(
         .flush_IDEX(flush_IDEX)
     );
 
-
-    // Forwarding Unit
-    Forwarding_Unit u_forwarding(
-        .i_clk(i_clk),
-        .i_rst(i_rst),
-        .stall_EX(stall_IDEX),
-        .ex_rs1_raddr(ex_rs1_raddr),
-        .ex_rs2_raddr(ex_rs2_raddr),
-        .ex_valid(idex_valid),
-        .mem_valid(exmem_valid),
-        .wb_valid(memwb_valid),
-        .mem_regwrite(mem_regwrite),
-        .mem_memread(mem_memread),
-        .wb_regwrite(wb_regwrite),
-        .mem_rd_waddr(mem_rd_waddr),
-        .wb_rd_waddr(wb_rd_waddr),
-        .wb_data(wb_data),
-        .ForwardA(ForwardA),
-        .ForwardB(ForwardB),
-        .saved_rs1_data(saved_rs1_data),
-        .saved_rs2_data(saved_rs2_data)
-    );
-
-
-    // Forwarding logic 
-    assign forward_rs1 = (ForwardA == 2'b10) ? mem_ALU_result : (ForwardA == 2'b01) ? wb_data :
-                         (ForwardA == 2'b11) ? saved_rs1_data : ex_rs1_rdata;
-
-    assign forward_rs2 = (ForwardB == 2'b10) ? mem_ALU_result : (ForwardB == 2'b01) ? wb_data :
-                         (ForwardB == 2'b11) ? saved_rs2_data : ex_rs2_rdata;
-
-    // IF Stage
+    // ------------------------------------------------------------------
+    // IF stage
+    // ------------------------------------------------------------------
     IF #(.RESET_ADDR(RESET_ADDR)) u_if(
         .i_clk(i_clk),
         .i_rst(i_rst),
-
         .PCsrc(redirect_fire),
         .if_stall(stall_IF),
-
         .i_imem_busy(icache_busy),
         .i_imem_rdata(icache_rdata),
-
         .target_pc(target_pc),
-
         .o_imem_raddr(icache_req_addr),
         .o_imem_ren(icache_req_ren),
-
         .PC_4(if_pc4),
         .PC(if_pc),
         .inst(if_inst),
         .inst_valid(if_inst_valid)
     );
 
-    // I-Cache
-    cache u_icache(
+    cache #(.READ_ONLY(1)) u_icache(
         .i_clk(i_clk),
         .i_rst(i_rst),
         .i_mem_ready(i_imem_ready),
@@ -386,189 +310,238 @@ module hart #(
         .o_mem_wen(),
         .o_mem_wdata(),
         .o_busy(icache_busy),
-        .o_res_rdata(icache_rdata)
+        .o_res_rdata(icache_rdata),
+        .i_next_addr(32'b0),
+        .i_next_load(1'b0)
     );
 
-    // IF/ID register
     IF_ID_reg u_if_id_reg(
         .i_clk(i_clk),
         .i_rst(i_rst),
-
         .if_pc(if_pc),
-        .if_pc4(if_pc4),
         .if_inst(if_inst),
         .if_inst_valid(if_inst_valid),
-
         .stall_IFID(stall_IFID),
         .flush_IFID(flush_IFID),
-
         .ifid_valid(ifid_valid),
         .id_pc(id_pc),
-        .id_pc4(id_pc4),
         .id_inst(id_inst)
     );
 
-
-    // ID Stage
+    // ------------------------------------------------------------------
+    // ID stage
+    // ------------------------------------------------------------------
     ID u_id(
         .i_clk(i_clk),
         .i_rst(i_rst),
         .inst(id_inst),
         .wb_data(wb_data),
-        .wb_rd_waddr(wb_rd_waddr),
+        .wb_rd_waddr(wb_inst[11:7]),
         .wb_regwrite(wb_regwrite && memwb_valid && !wb_trap),
-        .funct3(id_funct3),
-        .funct7(id_funct7),
-        .rs1_raddr(id_rs1_raddr),
-        .rs2_raddr(id_rs2_raddr),
-        .rd_waddr(id_rd_waddr),
+        .ex_valid(idex_valid),
+        .ex_regwrite(ex_regwrite),
+        .ex_memread(ex_memread),
+        .ex_rd_waddr(ex_inst[11:7]),
+        .mem_valid(exmem_valid),
+        .mem_regwrite(mem_regwrite),
+        .mem_rd_waddr(mem_inst[11:7]),
         .rs1_rdata(id_rs1_rdata),
         .rs2_rdata(id_rs2_rdata),
         .imm(id_imm),
         .regwrite(id_regwrite),
-        .memtoreg(id_memtoreg),
         .memread(id_memread),
         .memwrite(id_memwrite),
         .branch(id_branch),
-        .ALUop(id_ALUop),
+        .jal(id_jal),
+        .jalr(id_jalr),
         .ALUsrc(id_ALUsrc),
-        .jump(id_jump),
-        .AUIPC(id_AUIPC)
+        .AUIPC(id_AUIPC),
+        .alu_sub(id_alu_sub),
+        .res_sum(id_res_sum),
+        .res_slt(id_res_slt),
+        .res_sltu(id_res_sltu),
+        .res_and(id_res_and),
+        .res_or(id_res_or),
+        .res_xor(id_res_xor),
+        .res_sll(id_res_sll),
+        .res_sr(id_res_sr),
+        .res_lui(id_res_lui),
+        .res_link(id_res_link),
+        .sh_arith(id_sh_arith),
+        .fwd_a_mem(id_fwd_a_mem),
+        .fwd_a_wb(id_fwd_a_wb),
+        .fwd_b_mem(id_fwd_b_mem),
+        .fwd_b_wb(id_fwd_b_wb)
     );
 
-    // ID/EX Register
     ID_EX_reg u_id_ex_reg(
         .i_clk(i_clk),
         .i_rst(i_rst),
+        .flush_IDEX(flush_IDEX),
+        .mem_stall(stall_IDEX),
         .ifid_valid(ifid_valid),
         .id_pc(id_pc),
-        .id_pc4(id_pc4),
         .id_inst(id_inst),
         .id_rs1_rdata(id_rs1_rdata),
         .id_rs2_rdata(id_rs2_rdata),
         .id_imm(id_imm),
-        .id_rd_waddr(id_rd_waddr),
-        .id_rs1_raddr(id_rs1_raddr),
-        .id_rs2_raddr(id_rs2_raddr),
-        .id_funct7(id_funct7),
-        .id_funct3(id_funct3),
-        .id_ALUop(id_ALUop),
-        .id_jump(id_jump),
-        .id_ALUsrc(id_ALUsrc),
-        .id_AUIPC(id_AUIPC),
         .id_regwrite(id_regwrite),
-        .id_memtoreg(id_memtoreg),
         .id_memread(id_memread),
         .id_memwrite(id_memwrite),
         .id_branch(id_branch),
-        .flush_IDEX(flush_IDEX),
-        .mem_stall(stall_EXMEM),
+        .id_jal(id_jal),
+        .id_jalr(id_jalr),
+        .id_ALUsrc(id_ALUsrc),
+        .id_AUIPC(id_AUIPC),
+        .id_alu_sub(id_alu_sub),
+        .id_res_sum(id_res_sum),
+        .id_res_slt(id_res_slt),
+        .id_res_sltu(id_res_sltu),
+        .id_res_and(id_res_and),
+        .id_res_or(id_res_or),
+        .id_res_xor(id_res_xor),
+        .id_res_sll(id_res_sll),
+        .id_res_sr(id_res_sr),
+        .id_res_lui(id_res_lui),
+        .id_res_link(id_res_link),
+        .id_sh_arith(id_sh_arith),
+        .id_fwd_a_mem(id_fwd_a_mem),
+        .id_fwd_a_wb(id_fwd_a_wb),
+        .id_fwd_b_mem(id_fwd_b_mem),
+        .id_fwd_b_wb(id_fwd_b_wb),
         .idex_valid(idex_valid),
         .ex_pc(ex_pc),
-        .ex_pc4(ex_pc4),
         .ex_inst(ex_inst),
         .ex_rs1_rdata(ex_rs1_rdata),
         .ex_rs2_rdata(ex_rs2_rdata),
         .ex_imm(ex_imm),
-        .ex_rd_waddr(ex_rd_waddr),
-        .ex_rs1_raddr(ex_rs1_raddr),
-        .ex_rs2_raddr(ex_rs2_raddr),
-        .ex_funct7(ex_funct7),
-        .ex_funct3(ex_funct3),
-        .ex_ALUop(ex_ALUop),
-        .ex_jump(ex_jump),
-        .ex_ALUsrc(ex_ALUsrc),
-        .ex_AUIPC(ex_AUIPC),
         .ex_regwrite(ex_regwrite),
-        .ex_memtoreg(ex_memtoreg),
         .ex_memread(ex_memread),
         .ex_memwrite(ex_memwrite),
-        .ex_branch(ex_branch)
+        .ex_branch(ex_branch),
+        .ex_jal(ex_jal),
+        .ex_jalr(ex_jalr),
+        .ex_ALUsrc(ex_ALUsrc),
+        .ex_AUIPC(ex_AUIPC),
+        .ex_alu_sub(ex_alu_sub),
+        .ex_res_sum(ex_res_sum),
+        .ex_res_slt(ex_res_slt),
+        .ex_res_sltu(ex_res_sltu),
+        .ex_res_and(ex_res_and),
+        .ex_res_or(ex_res_or),
+        .ex_res_xor(ex_res_xor),
+        .ex_res_sll(ex_res_sll),
+        .ex_res_sr(ex_res_sr),
+        .ex_res_lui(ex_res_lui),
+        .ex_res_link(ex_res_link),
+        .ex_sh_arith(ex_sh_arith),
+        .ex_fwd_a_mem(ex_fwd_a_mem),
+        .ex_fwd_a_wb(ex_fwd_a_wb),
+        .ex_fwd_b_mem(ex_fwd_b_mem),
+        .ex_fwd_b_wb(ex_fwd_b_wb)
     );
 
-    // EX Stage
+    // ------------------------------------------------------------------
+    // EX stage
+    // ------------------------------------------------------------------
     EX u_ex(
-        .ALUOp(ex_ALUop),
-        .funct7(ex_funct7),
-        .funct3(ex_funct3),
-        .ALUSrc(ex_ALUsrc),
-        .AUIPC(ex_AUIPC),
-        .jump(ex_jump),
-        .rs1_rdata(forward_rs1),
-        .rs2_rdata(forward_rs2),
+        .valid(idex_valid),
+        .rs1_rdata(ex_rs1_rdata),
+        .rs2_rdata(ex_rs2_rdata),
+        .mem_result(mem_ALU_result),
+        .wb_data(wb_data),
+        .fwd_a_mem(ex_fwd_a_mem),
+        .fwd_a_wb(ex_fwd_a_wb),
+        .fwd_b_mem(ex_fwd_b_mem),
+        .fwd_b_wb(ex_fwd_b_wb),
         .immediate(ex_imm),
         .pc(ex_pc),
-        .zero(ex_zero),
+        .funct3(ex_inst[14:12]),
+        .memread(ex_memread),
+        .memwrite(ex_memwrite),
+        .ALUSrc(ex_ALUsrc),
+        .AUIPC(ex_AUIPC),
+        .branch(ex_branch),
+        .jal(ex_jal),
+        .jalr(ex_jalr),
+        .alu_sub(ex_alu_sub),
+        .res_sum(ex_res_sum),
+        .res_slt(ex_res_slt),
+        .res_sltu(ex_res_sltu),
+        .res_and(ex_res_and),
+        .res_or(ex_res_or),
+        .res_xor(ex_res_xor),
+        .res_sll(ex_res_sll),
+        .res_sr(ex_res_sr),
+        .res_lui(ex_res_lui),
+        .res_link(ex_res_link),
+        .sh_arith(ex_sh_arith),
+        .fwd_rs1(forward_rs1),
+        .fwd_rs2(forward_rs2),
         .ALU_result(ex_ALU_result),
-        .branch_target(ex_branch_target),
-        .jump_target(ex_jump_target)
+        .addr(ex_addr),
+        .redirect(branch_redirect),
+        .target_pc(target_pc),
+        .next_pc(ex_next_pc),
+        .acc_ok(ex_acc_ok),
+        .load_ok(ex_load_ok),
+        .acc_trap(ex_acc_trap)
     );
 
-    // Branch and jump mux in EX Stage.
-    assign redirect_fire = branch_redirect && !mem_stall;
-    assign branch_redirect = idex_valid && ((ex_branch && ex_zero) || (ex_jump!=2'b00));
-    assign target_pc = (ex_jump!=2'b00)?ex_jump_target:ex_branch_target;
-    
-    // EX/MEM Register
+    // Steer fetch as soon as EX resolves a taken branch / jump, even while
+    // MEM is stalled (the branch then re-steers every cycle until it leaves
+    // EX). IF/ID and ID/EX flushes stay gated by the stall in the HDU.
+    assign redirect_fire = branch_redirect;
+
     EX_MEM_reg u_ex_mem_reg(
         .i_clk(i_clk),
         .i_rst(i_rst),
+        .mem_stall(stall_EXMEM),
         .idex_valid(idex_valid),
         .ex_pc(ex_pc),
-        .ex_pc4(ex_pc4),
         .ex_inst(ex_inst),
-        .branch_redirect(branch_redirect),
-        .target_pc(target_pc),
-        .ex_jump(ex_jump),
+        .ex_next_pc(ex_next_pc),
         .ex_ALU_result(ex_ALU_result),
         .forward_rs1(forward_rs1),
         .forward_rs2(forward_rs2),
-        .ex_rd_waddr(ex_rd_waddr),
-        .ex_rs1_raddr(ex_rs1_raddr),
-        .ex_rs2_raddr(ex_rs2_raddr),
-        .ex_funct3(ex_funct3),
         .ex_regwrite(ex_regwrite),
-        .ex_memtoreg(ex_memtoreg),
         .ex_memread(ex_memread),
         .ex_memwrite(ex_memwrite),
+        .ex_acc_ok(ex_acc_ok),
+        .ex_load_ok(ex_load_ok),
+        .ex_acc_trap(ex_acc_trap),
         .exmem_valid(exmem_valid),
-        .mem_stall(stall_EXMEM),
         .mem_pc(mem_pc),
-        .mem_pc4(mem_pc4),
         .mem_inst(mem_inst),
         .mem_next_pc(mem_next_pc),
         .mem_ALU_result(mem_ALU_result),
         .mem_rs2_rdata(mem_rs2_rdata),
         .mem_rs1_rdata(mem_rs1_rdata),
-        .mem_rd_waddr(mem_rd_waddr),
-        .mem_rs1_raddr(mem_rs1_raddr),
-        .mem_rs2_raddr(mem_rs2_raddr),
-        .mem_funct3(mem_funct3),
         .mem_regwrite(mem_regwrite),
-        .mem_memtoreg(mem_memtoreg),
         .mem_memread(mem_memread),
-        .mem_memwrite(mem_memwrite)
+        .mem_memwrite(mem_memwrite),
+        .mem_acc_ok(mem_acc_ok),
+        .mem_load_ok(mem_load_ok),
+        .mem_trap(mem_trap)
     );
-    
-    // MEM Stage
+
+    // ------------------------------------------------------------------
+    // MEM stage
+    // ------------------------------------------------------------------
     MEM u_mem(
         .i_clk(i_clk),
         .i_rst(i_rst),
-
         .MemRead(mem_memread && exmem_valid),
         .MemWrite(mem_memwrite && exmem_valid),
-
         .ALU_result(mem_ALU_result),
         .WriteData(mem_rs2_rdata),
-        .funct3(mem_funct3),
-
-        .misaligned(mem_misaligned),
-        .ReadData(mem_ReadData),
+        .funct3(mem_inst[14:12]),
+        .acc_ok(mem_acc_ok),
+        .load_ok(mem_load_ok),
+        .wb_data(mem_wb_data),
         .mem_stall(mem_stall),
-
         .i_dmem_rdata(dcache_rdata),
         .i_dmem_busy(dcache_busy),
-
         .o_dmem_ren(dcache_req_ren),
         .o_dmem_wen(dcache_req_wen),
         .o_dmem_addr(dcache_req_addr),
@@ -576,8 +549,9 @@ module hart #(
         .o_dmem_mask(dcache_req_mask)
     );
 
-    //D-Cache
-    cache u_dcache(
+    // The D-cache looks up the tags for the address EX is computing, in the
+    // cycle before the access reaches MEM (EX/MEM loads iff !stall_EXMEM).
+    cache #(.EARLY_LOOKUP(1)) u_dcache(
         .i_clk(i_clk),
         .i_rst(i_rst),
         .i_mem_ready(i_dmem_ready),
@@ -593,50 +567,39 @@ module hart #(
         .o_mem_wen(o_dmem_wen),
         .o_mem_wdata(o_dmem_wdata),
         .o_busy(dcache_busy),
-        .o_res_rdata(dcache_rdata)
+        .o_res_rdata(dcache_rdata),
+        .i_next_addr(ex_addr),
+        .i_next_load(!stall_EXMEM)
     );
 
     assign o_dmem_mask = 4'b1111;
 
-    // MEM trap signal
-    assign mem_trap = exmem_valid && (mem_memread || mem_memwrite) && mem_misaligned;
-
-    // MEM/WB Register
     MEM_WB_reg u_mem_wb_reg(
         .i_clk(i_clk),
         .i_rst(i_rst),
+        .mem_stall(mem_stall),
         .exmem_valid(exmem_valid),
         .mem_pc(mem_pc),
         .mem_next_pc(mem_next_pc),
         .mem_inst(mem_inst),
-        .mem_ALU_result(mem_ALU_result),
-        .mem_ReadData(mem_ReadData),
+        .mem_wb_data(mem_wb_data),
         .mem_rs1_rdata(mem_rs1_rdata),
         .mem_rs2_rdata(mem_rs2_rdata),
-        .mem_rd_waddr(mem_rd_waddr),
-        .mem_rs1_raddr(mem_rs1_raddr),
-        .mem_rs2_raddr(mem_rs2_raddr),
         .o_dmem_addr(dcache_req_addr),
         .i_dmem_rdata(dcache_rdata),
         .o_dmem_wdata(dcache_req_wdata),
         .o_dmem_mask(dcache_req_mask),
-        .mem_stall(mem_stall),
+        .mem_regwrite(mem_regwrite),
+        .mem_trap(mem_trap),
         .mem_memread(mem_memread),
         .mem_memwrite(mem_memwrite),
-        .mem_regwrite(mem_regwrite),
-        .mem_memtoreg(mem_memtoreg),
-        .mem_trap(mem_trap),
         .memwb_valid(memwb_valid),
         .wb_pc(wb_pc),
         .wb_next_pc(wb_next_pc),
         .wb_inst(wb_inst),
-        .wb_ALU_result(wb_ALU_result),
-        .wb_ReadData(wb_ReadData),
+        .wb_data(wb_data),
         .wb_rs1_rdata(wb_rs1_rdata),
         .wb_rs2_rdata(wb_rs2_rdata),
-        .wb_rd_waddr(wb_rd_waddr),
-        .wb_rs1_raddr(wb_rs1_raddr),
-        .wb_rs2_raddr(wb_rs2_raddr),
         .wb_dmem_addr(wb_dmem_addr),
         .wb_dmem_rdata(wb_dmem_rdata),
         .wb_dmem_wdata(wb_dmem_wdata),
@@ -644,38 +607,31 @@ module hart #(
         .wb_dmem_ren(wb_dmem_ren),
         .wb_dmem_wen(wb_dmem_wen),
         .wb_regwrite(wb_regwrite),
-        .wb_memtoreg(wb_memtoreg),
         .wb_trap(wb_trap)
     );
 
-    // WB Stage
-    WB u_wb(
-        .ALU_result(wb_ALU_result),
-        .Mem_data(wb_ReadData),
-        .MemtoReg(wb_memtoreg),
-        .WB_data(wb_data)
-    );
-    
-    // The retire signals
-    assign o_retire_valid=memwb_valid;
-    assign o_retire_inst=wb_inst;
-    assign o_retire_trap=wb_trap;
-    assign o_retire_halt=memwb_valid && wb_inst==32'h00100073;
-    assign o_retire_rs1_raddr=wb_rs1_raddr;
-    assign o_retire_rs2_raddr=wb_rs2_raddr;
-    assign o_retire_rs1_rdata=wb_rs1_rdata;
-    assign o_retire_rs2_rdata=wb_rs2_rdata;
-    assign o_retire_rd_waddr=(wb_regwrite && memwb_valid)?wb_rd_waddr:5'd0;
-    assign o_retire_rd_wdata=wb_data;
-    assign o_retire_dmem_addr=wb_dmem_addr;
-    assign o_retire_dmem_mask=wb_dmem_mask;
-    assign o_retire_dmem_ren=wb_dmem_ren;
-    assign o_retire_dmem_wen=wb_dmem_wen;
-    assign o_retire_dmem_rdata=wb_dmem_rdata;
-    assign o_retire_dmem_wdata=wb_dmem_wdata;
-    assign o_retire_pc=wb_pc;
-    assign o_retire_next_pc=wb_next_pc;
-    
+    // ------------------------------------------------------------------
+    // Retire interface (WB stage)
+    // ------------------------------------------------------------------
+    assign o_retire_valid      = memwb_valid;
+    assign o_retire_inst       = wb_inst;
+    assign o_retire_trap       = wb_trap;
+    assign o_retire_halt       = memwb_valid && (wb_inst == 32'h00100073);
+    assign o_retire_rs1_raddr  = wb_inst[19:15];
+    assign o_retire_rs2_raddr  = wb_inst[24:20];
+    assign o_retire_rs1_rdata  = wb_rs1_rdata;
+    assign o_retire_rs2_rdata  = wb_rs2_rdata;
+    assign o_retire_rd_waddr   = (wb_regwrite && memwb_valid) ? wb_inst[11:7] : 5'd0;
+    assign o_retire_rd_wdata   = wb_data;
+    assign o_retire_dmem_addr  = wb_dmem_addr;
+    assign o_retire_dmem_mask  = wb_dmem_mask;
+    assign o_retire_dmem_ren   = wb_dmem_ren;
+    assign o_retire_dmem_wen   = wb_dmem_wen;
+    assign o_retire_dmem_rdata = wb_dmem_rdata;
+    assign o_retire_dmem_wdata = wb_dmem_wdata;
+    assign o_retire_pc         = wb_pc;
+    assign o_retire_next_pc    = wb_next_pc;
+
 endmodule
 
 `default_nettype wire

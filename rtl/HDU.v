@@ -46,8 +46,11 @@ module HDU (
                          ((uses_rs1 && rs1 == ID_EX_rd) || (uses_rs2 && rs2 == ID_EX_rd));
 
     // Stall Control
-    assign stall_IF = dmem_wait || (data_hazard && !redirect_ex);
-    assign stall_IFID = dmem_wait || (data_hazard && !redirect_ex);
+    // A taken branch / jump in EX already overrides every IF and IF/ID
+    // update (PC <= target, IF/ID flushed), so the stall can ignore it and
+    // stays off the branch-compare path.
+    assign stall_IF = dmem_wait || data_hazard;
+    assign stall_IFID = dmem_wait || data_hazard;
     assign stall_IDEX = dmem_wait;
     assign stall_EXMEM = dmem_wait;
 
