@@ -26,6 +26,7 @@ module ID_EX_reg(
   input wire id_memread,
   input wire id_memwrite,
   input wire id_branch,
+  input wire id_pred_taken,
   input wire flush_IDEX,
   input wire mem_stall,
 
@@ -52,7 +53,8 @@ module ID_EX_reg(
   output reg ex_memtoreg,
   output reg ex_memread,
   output reg ex_memwrite,
-  output reg ex_branch
+  output reg ex_branch,
+  output reg ex_pred_taken
 );
 
   localparam [31:0] NOP=32'h00000013;
@@ -80,6 +82,7 @@ module ID_EX_reg(
       ex_memread <= 0;
       ex_memwrite <= 0;
       ex_branch <= 0;
+      ex_pred_taken <= 0;
     end else if(!mem_stall) begin
       idex_valid <= ifid_valid;
       ex_pc <= id_pc;
@@ -102,6 +105,7 @@ module ID_EX_reg(
       ex_memread <= id_memread;
       ex_memwrite <= id_memwrite;
       ex_branch <= id_branch;
+      ex_pred_taken <= id_pred_taken;
     end
   end
 
