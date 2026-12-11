@@ -1,5 +1,8 @@
 module IF #(
-    parameter RESET_ADDR = 32'h00000000
+    parameter RESET_ADDR = 32'h00000000,
+    // 1: predict every conditional branch taken
+    // 0: predict backward branches taken, forward not taken (BTFN)
+    parameter PREDICT_ALL_TAKEN = 0
 )(
     input i_clk,
     input i_rst,
@@ -14,7 +17,8 @@ module IF #(
     output wire [31:0] PC_4,
     output reg [31:0] PC,
     output wire [31:0] inst,
-    output wire inst_valid
+    output wire inst_valid,
+    output wire pred_taken
 );
     // Instruction Fetch Control
     reg request_pending;
@@ -32,6 +36,25 @@ module IF #(
 
     // PC + 4 ADDER
     assign PC_4 = PC + 32'd4;
+
+    // Static Branch Prediction (predecode the fetched instruction)
+    wire [6:0] pd_opcode;
+    wire pd_is_branch;
+    wire pd_is_jal;
+    wire [31:0] pd_imm_b;
+    wire [31:0] pd_imm_j;
+    wire [31:0] pred_target;
+
+    assign pd_opcode = inst[6:0];
+    assign pd_is_branch = (pd_opcode == 7'b1100011);
+    assign pd_is_jal = (pd_opcode == 7'b1101111);
+    assign pd_imm_b = {{20{inst[31]}}, inst[7], inst[30:25], inst[11:8], 1'b0};
+    assign pd_imm_j = {{12{inst[31]}}, inst[19:12], inst[20], inst[30:21], 1'b0};
+
+    // JAL is always taken; branches per PREDICT_ALL_TAKEN
+    assign pred_taken = inst_valid && (pd_is_jal ||
+                        (pd_is_branch && (PREDICT_ALL_TAKEN ? 1'b1 : inst[31])));
+    assign pred_target = PC + (pd_is_jal ? pd_imm_j : pd_imm_b);
 
     // Instruction Memory Address
     assign o_imem_raddr = request_pending ? saved_addr : PC;
@@ -63,7 +86,7 @@ module IF #(
         else if (PCsrc)
             PC <= target_pc;
         else if (inst_fire)
-            PC <= PC_4;
+            PC <= pred_taken ? pred_target : PC_4;
     end
 
     // Memory Request Tracking

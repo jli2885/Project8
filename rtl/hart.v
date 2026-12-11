@@ -238,6 +238,11 @@ module hart #(
     wire [31:0] ex_jump_target;
     wire ex_zero;
     wire branch_redirect;
+    wire if_pred_taken;
+    wire id_pred_taken;
+    wire ex_pred_taken;
+    wire ex_taken;
+    wire [31:0] taken_target;
     wire [31:0] target_pc;
     
     wire [1:0] ForwardA;
@@ -366,7 +371,8 @@ module hart #(
         .PC_4(if_pc4),
         .PC(if_pc),
         .inst(if_inst),
-        .inst_valid(if_inst_valid)
+        .inst_valid(if_inst_valid),
+        .pred_taken(if_pred_taken)
     );
 
     // I-Cache
@@ -398,6 +404,7 @@ module hart #(
         .if_pc4(if_pc4),
         .if_inst(if_inst),
         .if_inst_valid(if_inst_valid),
+        .if_pred_taken(if_pred_taken),
 
         .stall_IFID(stall_IFID),
         .flush_IFID(flush_IFID),
@@ -405,7 +412,8 @@ module hart #(
         .ifid_valid(ifid_valid),
         .id_pc(id_pc),
         .id_pc4(id_pc4),
-        .id_inst(id_inst)
+        .id_inst(id_inst),
+        .id_pred_taken(id_pred_taken)
     );
 
 
@@ -461,6 +469,7 @@ module hart #(
         .id_memread(id_memread),
         .id_memwrite(id_memwrite),
         .id_branch(id_branch),
+        .id_pred_taken(id_pred_taken),
         .flush_IDEX(flush_IDEX),
         .mem_stall(stall_EXMEM),
         .idex_valid(idex_valid),
@@ -483,7 +492,8 @@ module hart #(
         .ex_memtoreg(ex_memtoreg),
         .ex_memread(ex_memread),
         .ex_memwrite(ex_memwrite),
-        .ex_branch(ex_branch)
+        .ex_branch(ex_branch),
+        .ex_pred_taken(ex_pred_taken)
     );
 
     // EX Stage
@@ -506,8 +516,13 @@ module hart #(
 
     // Branch and jump mux in EX Stage.
     assign redirect_fire = branch_redirect && !mem_stall;
-    assign branch_redirect = idex_valid && ((ex_branch && ex_zero) || (ex_jump!=2'b00));
-    assign target_pc = (ex_jump!=2'b00)?ex_jump_target:ex_branch_target;
+    // Actual outcome of the instruction in EX
+    assign ex_taken = (ex_branch && ex_zero) || (ex_jump!=2'b00);
+    assign taken_target = (ex_jump!=2'b00)?ex_jump_target:ex_branch_target;
+    // Redirect only on a misprediction (IF already followed predicted-taken
+    // branches and JAL; JALR is never predicted, so it always redirects)
+    assign branch_redirect = idex_valid && (ex_taken != ex_pred_taken);
+    assign target_pc = ex_taken ? taken_target : ex_pc4;
     
     // EX/MEM Register
     EX_MEM_reg u_ex_mem_reg(
@@ -517,8 +532,8 @@ module hart #(
         .ex_pc(ex_pc),
         .ex_pc4(ex_pc4),
         .ex_inst(ex_inst),
-        .branch_redirect(branch_redirect),
-        .target_pc(target_pc),
+        .branch_redirect(ex_taken),
+        .target_pc(taken_target),
         .ex_jump(ex_jump),
         .ex_ALU_result(ex_ALU_result),
         .forward_rs1(forward_rs1),
