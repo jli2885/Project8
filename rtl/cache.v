@@ -99,12 +99,7 @@ module cache (
     reg [1:0] saved_way;
     reg [2:0] fetch_count;
     reg [1:0] fill_word;
-    // Early restart: set once the missed word has been returned to the CPU
-    // while the rest of the line is still filling.
     reg released;
-    // A request that arrived while the cache was busy finishing a fill and
-    // could not be served yet. The CPU holds the address, mask and data but may
-    // drop ren/wen while it waits, so remember that a request is waiting.
     reg pend_ren;
     reg pend_wen;
     reg [31:0] wb_addr [0:1];
@@ -118,6 +113,15 @@ module cache (
     wire [T-1:0] tag;
     wire [S-1:0] idx;
     wire [1:0] word_idx;
+    wire [S-1:0] refill_idx;
+    wire [T-1:0] refill_tag;
+    wire [31:0] way_data0, way_data1, way_data2, way_data3;
+    wire other_read_ready, other_read_hit, background_read_hit;
+    wire [S-1:0] lru_idx;
+    wire [S-1:0] data_write_idx;
+    wire [1:0] data_write_word, data_write_way;
+    wire [31:0] data_write_value;
+    wire data_write_enable;
     wire hit0;
     wire hit1;
     wire hit2;
@@ -163,7 +167,9 @@ module cache (
     wire [31:0] merged_data;
     
 
-    assign lookup_addr = (state == IDLE) ? i_req_addr : saved_addr;
+    assign lookup_addr = ((state == IDLE) || fill_released) ? i_req_addr : saved_addr;
+    assign refill_idx = saved_addr[7:4];
+    assign refill_tag = saved_addr[31:8];
     assign tag = lookup_addr[31:8];
     assign idx = lookup_addr[7:4];
     assign word_idx = lookup_addr[3:2];
@@ -186,12 +192,15 @@ module cache (
                     ( lru[idx][0] && !lru[idx][3] && !lru[idx][4]) ? 2'd1 :
                     ( lru[idx][1] &&  lru[idx][3] && !lru[idx][5]) ? 2'd2 :
                     2'd3;
-    assign hit_data = hit0 ? datas0[idx][word_idx] :
-                      hit1 ? datas1[idx][word_idx] :
-                      hit2 ? datas2[idx][word_idx] : datas3[idx][word_idx];
+    assign way_data0 = datas0[idx][word_idx];
+    assign way_data1 = datas1[idx][word_idx];
+    assign way_data2 = datas2[idx][word_idx];
+    assign way_data3 = datas3[idx][word_idx];
+    assign hit_data = hit0 ? way_data0 : hit1 ? way_data1 :
+                      hit2 ? way_data2 : way_data3;
     assign saved_data = saved_way[1] ?
-                       (saved_way[0] ? datas3[idx][word_idx] : datas2[idx][word_idx]) :
-                       (saved_way[0] ? datas1[idx][word_idx] : datas0[idx][word_idx]);
+                       (saved_way[0] ? way_data3 : way_data2) :
+                       (saved_way[0] ? way_data1 : way_data0);
     assign request = req_ren || req_wen;
     assign capture = miss || (write_hit && !write_hit_done);
     assign miss = (state == IDLE) && request && !hit;
@@ -200,25 +209,18 @@ module cache (
     assign word_received = (state == FETCH) && i_mem_valid &&
                            (fetch_count > {1'b0, fill_word});
     assign fetch_done = word_received && fill_word == 2'd3;
-    // Read miss: release the CPU in the cycle its word arrives from memory
-    assign early_restart = word_received && !saved_write && !released &&
-                           (fill_word == saved_addr[3:2]);
+    assign early_restart = word_received && !saved_write && !released && (fill_word == saved_addr[3:2]);
 
-    // Hit under fill: after the early restart, a read to the line still being
-    // filled is served if its word has already arrived (words arrive in order,
-    // so every word below fill_word is in the array) or is arriving this cycle.
     assign req_word = i_req_addr[3:2];
     assign fill_same_line = (i_req_addr[31:4] == saved_addr[31:4]);
     assign fill_word_ready = (req_word < fill_word) || (word_received && (req_word == fill_word));
-    // While the rest of the line fills, behave like IDLE toward the CPU: only a
-    // request that cannot be served yet is busy, and the data for the held
-    // address is driven whenever its word is available.
     assign fill_released = (state == FETCH) && released;
     assign fill_ready = fill_released && fill_same_line && fill_word_ready;
-    assign fill_hit = fill_ready && req_ren;
-    assign fill_array_data = saved_way[1] ?
-                            (saved_way[0] ? datas3[idx][req_word] : datas2[idx][req_word]) :
-                            (saved_way[0] ? datas1[idx][req_word] : datas0[idx][req_word]);
+    assign fill_hit = fill_ready && req_ren && !req_wen;
+    assign fill_array_data = saved_data;
+    assign other_read_ready = fill_released && !fill_same_line && hit;
+    assign other_read_hit = other_read_ready && req_ren && !req_wen;
+    assign background_read_hit = fill_hit || other_read_hit;
     assign fill_data = (word_received && (req_word == fill_word)) ? i_mem_rdata : fill_array_data;
     assign mem_write_done = !i_rst && (state == WRITE_MEM) && !wb_valid && i_mem_ready;
     assign write_done = write_hit_done || mem_write_done;
@@ -229,8 +231,16 @@ module cache (
     assign direct_write = write_hit && !wb_valid && i_mem_ready;
     assign wb_push =write_hit_done && !direct_write;
     assign commit_line = fetch_done;
-    assign used = read_hit || write_hit_done || ((state == LOOKUP) && hit && !saved_write) || commit_line || mem_write_done;
-    assign used_way = (commit_line || mem_write_done) ? saved_way : hit_way;
+    assign used = read_hit || write_hit_done || ((state == LOOKUP) && hit && !saved_write) ||
+                  start_refill || mem_write_done || other_read_hit || fill_hit;
+    assign used_way = start_refill ? victim :
+                      (mem_write_done || fill_hit) ? saved_way : hit_way;
+    assign lru_idx = idx;
+    assign data_write_enable = word_received || write_done;
+    assign data_write_idx = word_received ? refill_idx : idx;
+    assign data_write_word = word_received ? fill_word : word_idx;
+    assign data_write_way = word_received ? saved_way : write_way;
+    assign data_write_value = word_received ? i_mem_rdata : merged_data;
     assign old_data = (state == IDLE) ? hit_data : saved_data;
     assign new_data = (state == IDLE) ? i_req_wdata : saved_wdata;
     assign write_mask = (state == IDLE) ? i_req_mask : saved_mask;
@@ -242,7 +252,7 @@ module cache (
     };
 
     assign o_busy = !i_rst && (((state != IDLE) && !early_restart && !fill_released) ||
-                               (fill_released && request && !fill_hit) || capture);
+                              (fill_released && request && !background_read_hit) || capture);
     assign o_res_rdata = early_restart ? i_mem_rdata : fill_ready ? fill_data : hit ? hit_data : 32'b0;
     assign o_mem_ren = !i_rst && i_mem_ready && (state == FETCH) && (fetch_count != 3'd4) && !wb_valid;
     assign o_mem_wen = !i_rst && i_mem_ready && (wb_valid || (state == WRITE_MEM) || (write_hit && !wb_valid));
@@ -271,6 +281,7 @@ module cache (
         for (g = 0; g < DEPTH; g = g + 1) begin : metadata_ctrl
             localparam [S-1:0] SET_INDEX = g;
             wire selected = (idx == SET_INDEX);
+            wire refill_selected = (refill_idx == SET_INDEX);
             for (w = 0; w < W; w = w + 1) begin : valid_ctrl
                 localparam [1:0] WAY_INDEX = w;
                 always @(posedge i_clk) begin
@@ -278,14 +289,14 @@ module cache (
                         valid[g][w] <= 1'b0;
                     else if (start_refill && selected && victim == WAY_INDEX)
                         valid[g][w] <= 1'b0;
-                    else if (commit_line && selected && saved_way == WAY_INDEX)
+                    else if (commit_line && refill_selected && saved_way == WAY_INDEX)
                         valid[g][w] <= 1'b1;
                 end
             end
             always @(posedge i_clk) begin
                 if (i_rst)
                     lru[g] <= 6'b111111;
-                else if (used && selected) begin
+                else if (used && (lru_idx == SET_INDEX)) begin
                     case (used_way)
                         2'd0: begin
                             lru[g][0] <= 1'b1;
@@ -340,8 +351,10 @@ module cache (
             saved_way <= miss ? victim : (state == LOOKUP) ? (hit ? hit_way : victim) : saved_way;
             fill_word <= start_refill ? 2'd0 : (word_received && !fetch_done) ? fill_word + 2'd1 : fill_word;
             released <= start_refill ? 1'b0 : early_restart ? 1'b1 : released;
-            pend_ren <= ((state == IDLE) || fill_hit) ? 1'b0 : (i_req_ren ? 1'b1 : pend_ren);
-            pend_wen <= (state == IDLE) ? 1'b0 : (i_req_wen ? 1'b1 : pend_wen);
+            pend_ren <= ((state == IDLE) || background_read_hit) ? 1'b0 :
+                        (fill_released && i_req_ren) ? 1'b1 : pend_ren;
+            pend_wen <= (state == IDLE) ? 1'b0 :
+                        (fill_released && i_req_wen) ? 1'b1 : pend_wen;
             wb_head <= wb_pop ? ~wb_head : wb_head;
             wb_tail <= wb_push ? ~wb_tail : wb_tail;
             wb_count <= (wb_push && !wb_pop) ? wb_count + 2'd1 :
@@ -351,30 +364,22 @@ module cache (
                 wb_data[wb_tail] <= merged_data;
             end
             fetch_count <= start_refill ? 3'd0 : o_mem_ren ? fetch_count + 3'd1 : fetch_count;
-            if (word_received && saved_way == 2'd0)
-                datas0[idx][fill_word] <= i_mem_rdata;
-            if (word_received && saved_way == 2'd1)
-                datas1[idx][fill_word] <= i_mem_rdata;
-            if (word_received && saved_way == 2'd2)
-                datas2[idx][fill_word] <= i_mem_rdata;
-            if (word_received && saved_way == 2'd3)
-                datas3[idx][fill_word] <= i_mem_rdata;
+            if (data_write_enable && data_write_way == 2'd0)
+                datas0[data_write_idx][data_write_word] <= data_write_value;
+            if (data_write_enable && data_write_way == 2'd1)
+                datas1[data_write_idx][data_write_word] <= data_write_value;
+            if (data_write_enable && data_write_way == 2'd2)
+                datas2[data_write_idx][data_write_word] <= data_write_value;
+            if (data_write_enable && data_write_way == 2'd3)
+                datas3[data_write_idx][data_write_word] <= data_write_value;
             if (commit_line && saved_way == 2'd0)
-                tags0[idx] <= tag;
+                tags0[refill_idx] <= refill_tag;
             if (commit_line && saved_way == 2'd1)
-                tags1[idx] <= tag;
+                tags1[refill_idx] <= refill_tag;
             if (commit_line && saved_way == 2'd2)
-                tags2[idx] <= tag;
+                tags2[refill_idx] <= refill_tag;
             if (commit_line && saved_way == 2'd3)
-                tags3[idx] <= tag;
-            if (write_done && write_way == 2'd0)
-                datas0[idx][word_idx] <= merged_data;
-            if (write_done && write_way == 2'd1)
-                datas1[idx][word_idx] <= merged_data;
-            if (write_done && write_way == 2'd2)
-                datas2[idx][word_idx] <= merged_data;
-            if (write_done && write_way == 2'd3)
-                datas3[idx][word_idx] <= merged_data;
+                tags3[refill_idx] <= refill_tag;
         end
     end
 endmodule
