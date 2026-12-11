@@ -99,6 +99,14 @@ module cache (
     reg [1:0] saved_way;
     reg [2:0] fetch_count;
     reg [1:0] fill_word;
+    // Early restart: set once the missed word has been returned to the CPU
+    // while the rest of the line is still filling.
+    reg released;
+    // A request that arrived while the cache was busy finishing a fill and
+    // could not be served yet. The CPU holds the address, mask and data but may
+    // drop ren/wen while it waits, so remember that a request is waiting.
+    reg pend_ren;
+    reg pend_wen;
     reg [31:0] wb_addr [0:1];
     reg [31:0] wb_data [0:1];
     reg wb_head, wb_tail;
@@ -129,6 +137,17 @@ module cache (
     wire start_refill;
     wire word_received;
     wire fetch_done;
+    wire req_ren;
+    wire req_wen;
+    wire early_restart;
+    wire [1:0] req_word;
+    wire fill_same_line;
+    wire fill_word_ready;
+    wire fill_released;
+    wire fill_ready;
+    wire fill_hit;
+    wire [31:0] fill_array_data;
+    wire [31:0] fill_data;
     wire mem_write_done;
     wire write_done;
     wire [1:0] write_way;
@@ -154,8 +173,10 @@ module cache (
     assign hit3 = valid[idx][3] && (tags3[idx] == tag);
     assign hit = hit0 || hit1 || hit2 || hit3;
     assign hit_way = hit0 ? 2'd0 : hit1 ? 2'd1 : hit2 ? 2'd2 : 2'd3;
-    assign read_hit = (state == IDLE) && i_req_ren && hit;
-    assign write_hit = (state == IDLE) && i_req_wen && hit;
+    assign req_ren = i_req_ren || pend_ren;
+    assign req_wen = i_req_wen || pend_wen;
+    assign read_hit = (state == IDLE) && req_ren && hit;
+    assign write_hit = (state == IDLE) && req_wen && hit;
     assign write_hit_done = write_hit && (!wb_full || wb_pop);
     assign victim = !valid[idx][0] ? 2'd0 :
                     !valid[idx][1] ? 2'd1 :
@@ -171,7 +192,7 @@ module cache (
     assign saved_data = saved_way[1] ?
                        (saved_way[0] ? datas3[idx][word_idx] : datas2[idx][word_idx]) :
                        (saved_way[0] ? datas1[idx][word_idx] : datas0[idx][word_idx]);
-    assign request = i_req_ren || i_req_wen;
+    assign request = req_ren || req_wen;
     assign capture = miss || (write_hit && !write_hit_done);
     assign miss = (state == IDLE) && request && !hit;
     assign lookup_miss = state == LOOKUP && !hit;
@@ -179,6 +200,26 @@ module cache (
     assign word_received = (state == FETCH) && i_mem_valid &&
                            (fetch_count > {1'b0, fill_word});
     assign fetch_done = word_received && fill_word == 2'd3;
+    // Read miss: release the CPU in the cycle its word arrives from memory
+    assign early_restart = word_received && !saved_write && !released &&
+                           (fill_word == saved_addr[3:2]);
+
+    // Hit under fill: after the early restart, a read to the line still being
+    // filled is served if its word has already arrived (words arrive in order,
+    // so every word below fill_word is in the array) or is arriving this cycle.
+    assign req_word = i_req_addr[3:2];
+    assign fill_same_line = (i_req_addr[31:4] == saved_addr[31:4]);
+    assign fill_word_ready = (req_word < fill_word) || (word_received && (req_word == fill_word));
+    // While the rest of the line fills, behave like IDLE toward the CPU: only a
+    // request that cannot be served yet is busy, and the data for the held
+    // address is driven whenever its word is available.
+    assign fill_released = (state == FETCH) && released;
+    assign fill_ready = fill_released && fill_same_line && fill_word_ready;
+    assign fill_hit = fill_ready && req_ren;
+    assign fill_array_data = saved_way[1] ?
+                            (saved_way[0] ? datas3[idx][req_word] : datas2[idx][req_word]) :
+                            (saved_way[0] ? datas1[idx][req_word] : datas0[idx][req_word]);
+    assign fill_data = (word_received && (req_word == fill_word)) ? i_mem_rdata : fill_array_data;
     assign mem_write_done = !i_rst && (state == WRITE_MEM) && !wb_valid && i_mem_ready;
     assign write_done = write_hit_done || mem_write_done;
     assign write_way = (state == IDLE) ? hit_way : saved_way;
@@ -200,8 +241,9 @@ module cache (
         write_mask[0] ? new_data[7:0]   : old_data[7:0]
     };
 
-    assign o_busy = !i_rst && ((state != IDLE) || capture);
-    assign o_res_rdata = hit ? hit_data : 32'b0;
+    assign o_busy = !i_rst && (((state != IDLE) && !early_restart && !fill_released) ||
+                               (fill_released && request && !fill_hit) || capture);
+    assign o_res_rdata = early_restart ? i_mem_rdata : fill_ready ? fill_data : hit ? hit_data : 32'b0;
     assign o_mem_ren = !i_rst && i_mem_ready && (state == FETCH) && (fetch_count != 3'd4) && !wb_valid;
     assign o_mem_wen = !i_rst && i_mem_ready && (wb_valid || (state == WRITE_MEM) || (write_hit && !wb_valid));
     assign o_mem_addr = wb_valid ? wb_addr[wb_head] : (state == FETCH) ? {saved_addr[31:4], fetch_count[1:0], 2'b00} :
@@ -283,6 +325,9 @@ module cache (
             saved_way <= 2'd0;
             fetch_count <= 3'd0;
             fill_word <= 2'b0;
+            released <= 1'b0;
+            pend_ren <= 1'b0;
+            pend_wen <= 1'b0;
             wb_head <= 1'b0;
             wb_tail <= 1'b0;
             wb_count <= 2'd0;
@@ -291,9 +336,12 @@ module cache (
             saved_addr <= capture ? i_req_addr : saved_addr;
             saved_wdata <= capture ? i_req_wdata : saved_wdata;
             saved_mask <= capture ? i_req_mask : saved_mask;
-            saved_write <= capture ? i_req_wen : saved_write;
+            saved_write <= capture ? req_wen : saved_write;
             saved_way <= miss ? victim : (state == LOOKUP) ? (hit ? hit_way : victim) : saved_way;
             fill_word <= start_refill ? 2'd0 : (word_received && !fetch_done) ? fill_word + 2'd1 : fill_word;
+            released <= start_refill ? 1'b0 : early_restart ? 1'b1 : released;
+            pend_ren <= ((state == IDLE) || fill_hit) ? 1'b0 : (i_req_ren ? 1'b1 : pend_ren);
+            pend_wen <= (state == IDLE) ? 1'b0 : (i_req_wen ? 1'b1 : pend_wen);
             wb_head <= wb_pop ? ~wb_head : wb_head;
             wb_tail <= wb_push ? ~wb_tail : wb_tail;
             wb_count <= (wb_push && !wb_pop) ? wb_count + 2'd1 :
