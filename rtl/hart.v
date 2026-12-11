@@ -376,7 +376,7 @@ module hart #(
     );
 
     // I-Cache
-    cache u_icache(
+    I_cache u_icache(
         .i_clk(i_clk),
         .i_rst(i_rst),
         .i_mem_ready(i_imem_ready),
@@ -384,13 +384,8 @@ module hart #(
         .i_mem_rdata(i_imem_rdata),
         .i_req_addr(icache_req_addr),
         .i_req_ren(icache_req_ren),
-        .i_req_wen(1'b0),
-        .i_req_mask(4'b1111),
-        .i_req_wdata(32'b0),
         .o_mem_addr(o_imem_raddr),
         .o_mem_ren(o_imem_ren),
-        .o_mem_wen(),
-        .o_mem_wdata(),
         .o_busy(icache_busy),
         .o_res_rdata(icache_rdata)
     );
